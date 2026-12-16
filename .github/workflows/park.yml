@@ -1,0 +1,10 @@
+name: Park staging
+on:
+  workflow_dispatch:
+permissions: {}
+jobs:
+  park:
+    uses: ./.github/workflows/run.yml
+    with:
+      workflow: park-staging.yml
+    secrets: inherit

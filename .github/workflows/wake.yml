@@ -1,0 +1,10 @@
+name: Wake staging
+on:
+  workflow_dispatch:
+permissions: {}
+jobs:
+  wake:
+    uses: ./.github/workflows/run.yml
+    with:
+      workflow: wake-staging.yml
+    secrets: inherit

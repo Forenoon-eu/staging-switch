@@ -1,0 +1,61 @@
+name: Run (used by Wake and Park, has no button)
+
+# Starts one workflow in forenoon-companion and reports how it ended. The App key can start
+# any workflow there, so it lives in the `switch` environment, which only `main` can use,
+# and every change to `main` needs the code owner's approval.
+on:
+  workflow_call:
+    inputs:
+      workflow:
+        type: string
+        required: true
+
+permissions: {}
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 58 # the App token lives one hour
+    environment: switch
+    steps:
+      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        id: app
+        with:
+          client-id: ${{ vars.APP_CLIENT_ID }}
+          private-key: ${{ secrets.APP_PRIVATE_KEY }}
+          owner: Forenoon-eu
+          repositories: forenoon-companion
+          permission-actions: write
+
+      - name: Start it and wait for the result
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          WORKFLOW: ${{ inputs.workflow }}
+          API: repos/Forenoon-eu/forenoon-companion/actions
+        run: |
+          set -euo pipefail
+          # This API version returns the id of the run it started.
+          id=$(gh api -X POST "$API/workflows/$WORKFLOW/dispatches" \
+            -H "X-GitHub-Api-Version: 2026-03-10" -f ref=main --jq .workflow_run_id)
+          [[ $id =~ ^[0-9]+$ ]] || { echo "::error::GitHub returned no run id"; exit 1; }
+          echo "Started run $id, waiting. A wake takes about 10 minutes."
+          while :; do
+            sleep 20
+            # One failed read must not report a running wake as failed.
+            state=$(gh api "$API/runs/$id" --jq '.status + " " + (.conclusion // "")') || continue
+            echo "$state"
+            [[ $state == completed* ]] && break
+          done
+          if [ "$state" != "completed success" ]; then
+            echo "::error::$WORKFLOW ended as: ${state#completed }. Ask Thomas to look at run $id."
+            exit 1
+          fi
+          # Park succeeds without parking while a deploy or smoke test is busy.
+          skipped=$(gh api "$API/runs/$id/jobs" --jq '[.jobs[] | select(.conclusion == "success") | .steps[]
+            | select(.name == "Stop the services, then park the infrastructure" and .conclusion == "skipped")] | length')
+          if [ "$skipped" != 0 ]; then
+            echo "::warning::Not parked: a deploy or smoke test is busy. Try again later."
+            echo "### Not parked: a deploy or smoke test is busy. Try again later." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "### Done: $WORKFLOW succeeded" >> "$GITHUB_STEP_SUMMARY"
+          fi
